@@ -1,150 +1,162 @@
-; video.asm - Module 2: video mode, PutPixel, FillRect, test screen
+; =====================================================================
+; src/video.asm
+; Owner : Member 1
+; Part  : Module 2 - video mode, palette, pixels, rectangles
+; (included by mario.asm; the order of the %include lines must not change)
+; =====================================================================
+; =====================================================================
+; MODULE 2 : VIDEO MODE, PALETTE, PIXELS, RECTANGLES
+; =====================================================================
+; SetVideoMode13 : VGA mode 13h (320 x 200 x 256)   Regs: none changed
+SetVideoMode13:
+        push ax
+        mov  ax,0x0013
+        int  0x10
+        pop  ax
+        ret
 
-; Name     : SetVideoMode
-; Purpose  : switch to VGA mode 13h (320x200, 256 colours)
-; Inputs   : none
-; Outputs  : none
-; Changes  : none (ax saved)
-SetVideoMode:
-    push ax
-    mov ax, 0x0013
-    int 0x10
-    pop ax
-    ret
+; SetPalette : load the 16 custom colours (indexes 16..31) into the VGA DAC
+SetPalette:
+        push ax
+        push cx
+        push dx
+        push si
+        mov  si,pal_table
+        mov  cx,16
+spal_loop:
+        mov  dx,0x3C8
+        mov  al,[si]
+        out  dx,al                      ; colour number
+        inc  dx
+        mov  al,[si+1]
+        out  dx,al                      ; red
+        mov  al,[si+2]
+        out  dx,al                      ; green
+        mov  al,[si+3]
+        out  dx,al                      ; blue
+        add  si,4
+        loop spal_loop
+        pop  si
+        pop  dx
+        pop  cx
+        pop  ax
+        ret
 
-; Name     : SetTextMode
-; Purpose  : switch back to 80x25 text mode
-; Inputs   : none
-; Outputs  : none
-; Changes  : none (ax saved)
-SetTextMode:
-    push ax
-    mov ax, 0x0003
-    int 0x10
-    pop ax
-    ret
-
-; Name     : PutPixel
-; Purpose  : draw one pixel at (x, y)
-; Inputs   : stack: push x, push y, push colour (in this order)
-; Outputs  : none
-; Changes  : none (all saved)
-; Offset   : y*320 + x = y*256 + y*64 + x
+; PutPixel(x, y, colour) : one pixel into the frame buffer, clipped
+; In: push x ; push y ; push colour      Out: none      Regs: none changed
 PutPixel:
-    push bp
-    mov bp, sp
-    push ax
-    push bx
-    push di
-    push es
+        push bp
+        mov  bp,sp
+        push ax
+        push bx
+        push cx
+        push di
+        push es
+        mov  ax,[bp+8]                  ; x
+        cmp  ax,320
+        jae  pp_done                    ; unsigned compare also rejects negatives
+        mov  bx,[bp+6]                  ; y
+        cmp  bx,200
+        jae  pp_done
+        mov  es,[bufseg]
+        mov  di,bx
+        mov  cl,8
+        shl  di,cl                      ; y * 256
+        mov  cl,6
+        shl  bx,cl                      ; y * 64
+        add  di,bx                      ; y * 320
+        add  di,ax                      ; + x
+        mov  al,[bp+4]
+        mov  [es:di],al
+pp_done:pop  es
+        pop  di
+        pop  cx
+        pop  bx
+        pop  ax
+        pop  bp
+        ret  6
 
-    mov ax, [draw_seg]
-    mov es, ax
-    mov bx, [bp+6]          ; y
-    mov di, bx
-    shl di, 8               ; y * 256
-    shl bx, 6               ; y * 64
-    add di, bx
-    add di, [bp+8]          ; + x
-    mov al, [bp+4]          ; colour
-    mov [es:di], al
-
-    pop es
-    pop di
-    pop bx
-    pop ax
-    pop bp
-    ret 6
-
-; Name     : FillRect
-; Purpose  : fill a rectangle with one colour
-; Inputs   : stack: push x, y, width, height, colour (in this order)
-; Outputs  : none
-; Changes  : none (all saved)
+; FillRect(x, y, w, h, colour) : filled rectangle, clipped to the screen
+; In: push x ; y ; w ; h ; colour        Out: none      Regs: none changed
 FillRect:
-    push bp
-    mov bp, sp
-    push ax
-    push bx
-    push cx
-    push dx
-    push di
-    push es
+        push bp
+        mov  bp,sp
+        push ax
+        push bx
+        push cx
+        push dx
+        push si
+        push di
+        push es
+        mov  es,[bufseg]
+        mov  ax,[bp+12]                 ; x
+        mov  dx,ax
+        add  dx,[bp+8]                  ; right edge (exclusive)
+        cmp  ax,0
+        jge  fr_xok
+        xor  ax,ax                      ; clip left edge
+fr_xok: cmp  dx,320
+        jle  fr_rok
+        mov  dx,320                     ; clip right edge
+fr_rok: sub  dx,ax                      ; visible width
+        jle  fr_done
+        mov  si,dx                      ; si = width
+        mov  bx,[bp+10]                 ; bx = current y
+        mov  dx,[bp+6]                  ; dx = rows left
+        cld
+fr_row: cmp  dx,0
+        jle  fr_done
+        cmp  bx,0
+        jl   fr_next
+        cmp  bx,200
+        jge  fr_done
+        mov  di,bx
+        mov  cl,8
+        shl  di,cl                      ; y * 256
+        push bx
+        mov  cl,6
+        shl  bx,cl                      ; y * 64
+        add  di,bx
+        pop  bx
+        add  di,ax                      ; + x
+        push ax
+        mov  al,[bp+4]
+        mov  cx,si
+        rep  stosb                      ; one row
+        pop  ax
+fr_next:inc  bx
+        dec  dx
+        jmp  fr_row
+fr_done:pop  es
+        pop  di
+        pop  si
+        pop  dx
+        pop  cx
+        pop  bx
+        pop  ax
+        pop  bp
+        ret  10
 
-    mov ax, [draw_seg]
-    mov es, ax
-    mov bx, [bp+10]         ; y
-    mov di, bx
-    shl di, 8
-    shl bx, 6
-    add di, bx
-    add di, [bp+12]         ; + x = start offset
-    mov al, [bp+4]          ; colour
-    mov dx, [bp+6]          ; rows left
-    cmp dx, 0
-    je .done
-    cld
-.row:
-    mov cx, [bp+8]          ; width
-    push di
-    rep stosb
-    pop di
-    add di, SCREEN_W        ; next row
-    dec dx
-    jnz .row
-.done:
-    pop es
-    pop di
-    pop dx
-    pop cx
-    pop bx
-    pop ax
-    pop bp
-    ret 10
-
-; Name     : DrawTestScreen
-; Purpose  : show 16 colour bars (20 px wide each) and two test pixels
-; Inputs   : none
-; Outputs  : none
-; Changes  : none (all saved)
-DrawTestScreen:
-    push ax
-    push bx
-    push cx
-
-    xor bx, bx              ; x position
-    xor cx, cx              ; colour number
-.next:
-    push bx                 ; x
-    xor ax, ax
-    push ax                 ; y = 0
-    mov ax, 20
-    push ax                 ; width
-    mov ax, SCREEN_H
-    push ax                 ; height
-    push cx                 ; colour
-    call FillRect
-    add bx, 20
-    inc cx
-    cmp cx, 16
-    jne .next
-
-    mov ax, 10
-    push ax                 ; x
-    push ax                 ; y
-    mov ax, COL_WHITE
-    push ax
-    call PutPixel           ; white pixel on the black bar
-
-    mov ax, 309
-    push ax                 ; x
-    mov ax, 10
-    push ax                 ; y
-    mov ax, COL_BLACK
-    push ax
-    call PutPixel           ; black pixel on the white bar
-
-    pop cx
-    pop bx
-    pop ax
-    ret
+; DrawRectList(ptr) : draw records x,y,w,h,colour until w = 0
+DrawRectList:
+        push bp
+        mov  bp,sp
+        push ax
+        push si
+        mov  si,[bp+4]
+drl_loop:
+        cmp  word [si+4],0
+        je   drl_done
+        push word [si]
+        push word [si+2]
+        push word [si+4]
+        push word [si+6]
+        push word [si+8]
+        call FillRect
+        add  si,10
+        jmp  drl_loop
+drl_done:
+        pop  si
+        pop  ax
+        pop  bp
+        ret  2
